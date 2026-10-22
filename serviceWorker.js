@@ -42,7 +42,7 @@ async function setBadgeForTab(tabId, percent) {
   const roundedPercent = Number.isFinite(percent)
     ? Math.max(0, Math.min(100, Math.round(percent)))
     : null;
-  const text = Number.isFinite(roundedPercent) ? String(roundedPercent) : "";
+  const text = Number.isFinite(roundedPercent) ? `${roundedPercent}%` : "";
 
   await chrome.action.setBadgeText({ tabId, text });
   await trySetBadgeBackgroundColor(tabId);
@@ -56,14 +56,35 @@ async function setBadgeForTab(tabId, percent) {
   return true;
 }
 
-async function clearProgressForTab(tabId) {
+function formatCountBadge(totalWords) {
+  if (!Number.isFinite(totalWords) || totalWords <= 0) {
+    return "";
+  }
+  const words = Math.round(totalWords);
+  if (words < 1000) {
+    return String(words);
+  }
+  if (words < 9950) {
+    return `${(Math.round(words / 100) / 10).toFixed(1)}k`;
+  }
+  // Rounding 9,950 up should produce 10k, not the five-character 10.0k.
+  const thousands = Math.round(words / 1000);
+  return thousands < 1000 ? `${thousands}k` : `${Math.round(words / 100000) / 10}m`;
+}
+
+async function clearProgressForTab(tabId, totalWords) {
   if (typeof tabId !== "number") {
     return false;
   }
 
   progressByTabId.delete(tabId);
-  await chrome.action.setBadgeText({ tabId, text: "" });
-  await trySetActionTitle(tabId, DEFAULT_ACTION_TITLE);
+  const text = formatCountBadge(totalWords);
+  await chrome.action.setBadgeText({ tabId, text });
+  await trySetBadgeBackgroundColor(tabId);
+  await trySetBadgeTextColor(tabId);
+  await trySetActionTitle(tabId, text
+    ? `${Math.round(totalWords).toLocaleString("en-US")} words in this article`
+    : DEFAULT_ACTION_TITLE);
   return true;
 }
 
@@ -115,7 +136,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
 
     if (message.type === "CLEAR_TAB_PROGRESS") {
-      await clearProgressForTab(senderTabId);
+      await clearProgressForTab(senderTabId, message.totalWords);
       sendResponse({ ok: true });
       return;
     }
@@ -142,16 +163,8 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   }
 });
 
-chrome.tabs.onActivated.addListener(async ({ tabId }) => {
-  const progress = progressByTabId.get(tabId);
-  if (!progress) {
-    await chrome.action.setBadgeText({ tabId, text: "" });
-    await trySetActionTitle(tabId, DEFAULT_ACTION_TITLE);
-    return;
-  }
-
-  await setBadgeForTab(tabId, progress.percent);
-});
+// Chrome retains each tab's badge, including while the service worker sleeps.
+// Do not overwrite a count badge when a tab becomes active again.
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   progressByTabId.delete(tabId);

@@ -2,7 +2,7 @@
 
 (() => {
 
-var CONTENT_SCRIPT_VERSION = 24;
+var CONTENT_SCRIPT_VERSION = 25;
 var REQUIRED_SELECTION_WORDS = 1;
 var NEWYORKER_END_MARKER_PATTERN = /^[♦◆❖◊]\s*$/;
 var NEWYORKER_END_MARKER_ANYWHERE_PATTERN = /[♦◆❖◊]/;
@@ -2395,8 +2395,14 @@ function sendRuntimeMessage(message) {
   }
 }
 
-async function clearTabProgress() {
-  await sendRuntimeMessage({ type: "CLEAR_TAB_PROGRESS" });
+async function clearTabProgress(forceRefresh) {
+  let totalWords = null;
+  try {
+    totalWords = analyzePage(Boolean(forceRefresh)).words;
+  } catch (_error) {
+    // An unavailable count should clear the badge rather than leave stale progress.
+  }
+  await sendRuntimeMessage({ type: "CLEAR_TAB_PROGRESS", totalWords });
 }
 
 async function setTabProgress(progress) {
@@ -2415,7 +2421,7 @@ async function setTabProgress(progress) {
 async function syncSelectionProgress(forceRefresh) {
   const progress = getSelectionProgress(forceRefresh);
   if (!progress) {
-    await clearTabProgress();
+    await clearTabProgress(forceRefresh);
     return null;
   }
 
@@ -2434,6 +2440,26 @@ async function updateSelectionProgress(forceRefresh) {
 var selectionProgressTimer = 0;
 var selectionProgressNeedsRefresh = false;
 var selectionProgressDelayMs = 80;
+var articleRefreshTimer = 0;
+var articleRefreshDeadlineTimer = 0;
+
+function refreshArticleBadge() {
+  window.clearTimeout(articleRefreshTimer);
+  window.clearTimeout(articleRefreshDeadlineTimer);
+  articleRefreshTimer = 0;
+  articleRefreshDeadlineTimer = 0;
+  scheduleSelectionProgressUpdate(true, 80);
+}
+
+function scheduleArticleBadgeRefresh() {
+  window.clearTimeout(articleRefreshTimer);
+  articleRefreshTimer = window.setTimeout(refreshArticleBadge, 500);
+  // Continuously updating pages should still publish a count without waiting
+  // indefinitely for every widget to finish changing.
+  if (!articleRefreshDeadlineTimer) {
+    articleRefreshDeadlineTimer = window.setTimeout(refreshArticleBadge, 2000);
+  }
+}
 
 function clearSelectionProgressTimer() {
   if (selectionProgressTimer) {
@@ -2498,7 +2524,7 @@ var onMessage = (message, _sender, sendResponse) => {
       if (progress) {
         void setTabProgress(progress);
       } else {
-        void clearTabProgress();
+        void clearTabProgress(forceRefresh);
       }
       sendResponse({ ok: true, progress: progress || null });
     } catch (error) {
@@ -2538,6 +2564,12 @@ document.addEventListener("mouseup", onDocumentMouseUp, true);
 document.addEventListener("keyup", onDocumentKeyUp, true);
 document.addEventListener("selectionchange", onSelectionChange);
 scheduleSelectionProgressUpdate(false);
+var articleObserver = new MutationObserver(scheduleArticleBadgeRefresh);
+articleObserver.observe(document.documentElement, {
+  childList: true,
+  characterData: true,
+  subtree: true
+});
 
 globalThis[CLEANUP_KEY] = function cleanupArticleWordCounter() {
   chrome.runtime.onMessage.removeListener(onMessage);
@@ -2546,6 +2578,9 @@ globalThis[CLEANUP_KEY] = function cleanupArticleWordCounter() {
   document.removeEventListener("keyup", onDocumentKeyUp, true);
   document.removeEventListener("selectionchange", onSelectionChange);
   clearSelectionProgressTimer();
+  articleObserver.disconnect();
+  window.clearTimeout(articleRefreshTimer);
+  window.clearTimeout(articleRefreshDeadlineTimer);
   cachedPageAnalysis = null;
 };
 })();

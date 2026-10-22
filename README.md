@@ -13,7 +13,8 @@ It tries to ignore:
 
 - estimates the main article word count instead of counting the whole page
 - lets you double-click a word in the article to track exactly how far through the piece you are
-- updates the extension badge with your reading progress for the current tab
+- automatically shows the article word count in the toolbar badge (`760`, `3.4k`, `11k`)
+- switches the badge to reading progress with a percent sign (`7%`, `39%`, `100%`) while a word is selected
 - shows percent done, time left, and words remaining in the popup
 
 ## Install in Chrome
@@ -46,8 +47,10 @@ The content script does not count the whole page. It:
 ## Use
 
 1. Open any article page.
+   - the toolbar badge automatically shows its word count: whole words below 1,000, tenths of a thousand below 10,000, and whole thousands from 10,000 onward
 2. Double-click any single word in the article body whenever you want to mark your place.
-   - the toolbar badge updates to show your reading progress for that tab
+   - the toolbar badge updates to show your reading progress for that tab, including `%`
+   - clear the selection to return to the article word count
 3. Click the extension icon.
 4. The popup shows:
    - article word count (rounded to nearest hundred; hover for exact count)
@@ -72,6 +75,8 @@ The content script does not count the whole page. It:
 Run `npm ci` and `npm test` to check article extraction and reading progress. These development dependencies are not needed to load the extension in Chrome.
 
 ## What's new
+
+- **1.0.5:** Article word counts now appear automatically in the toolbar badge, including on pages that load article text after opening. Counts use compact labels such as `3.4k` and `11k`. Selected-word progress now includes the `%` sign; clearing the selection restores the count.
 
 - **1.0.4:** Fixed low word counts on Online Library of Liberty essays, including editor-formatted paragraphs, quotations, and bullet points. Reading progress now follows the full essay.
 
