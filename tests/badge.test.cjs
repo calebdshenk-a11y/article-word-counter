@@ -17,6 +17,7 @@ function createBrowser(badges = new Map()) {
   const chrome = {
     action: {
       setBadgeText: setBadgeProperty("text"),
+      getBadgeText: async ({ tabId }) => badges.get(tabId)?.text || "",
       setTitle: setBadgeProperty("title"),
       setBadgeBackgroundColor: async () => {},
       setBadgeTextColor: async () => {}
@@ -40,6 +41,12 @@ function createBrowser(badges = new Map()) {
     activate(tabId) {
       // Chrome chooses the tab-specific badge even without an activation listener.
       return listeners.activated?.({ tabId });
+    },
+    load(tabId, sameDocument) {
+      // Chromium resets the action only when a different document commits.
+      if (!sameDocument) badges.delete(tabId);
+      listeners.updated?.(tabId, { status: "loading" });
+      listeners.updated?.(tabId, { status: "complete" });
     }
   };
 }
@@ -110,9 +117,43 @@ test("progress includes the percent sign and counts stay isolated across tabs an
   assert.equal(browser.badges.get(1).text, "3.4k");
   await browser.activate(2);
   assert.equal(browser.badges.get(2).text, "12k");
-  browser.listeners.updated(1, { status: "loading" });
-  await waitFor(() => browser.badges.get(1).text === "", "navigation clears the old count");
+  browser.load(1, false);
+  assert.equal(browser.badges.has(1), false);
   assert.equal(browser.badges.get(2).text, "12k");
+});
+
+test("scrolling and saving scroll position leave the count and selected-word progress intact", async t => {
+  const browser = createBrowser();
+  const window = loadArticle(t, browser, `<article><p>${"word ".repeat(829)}</p></article>`);
+  await waitFor(() => browser.badges.get(1)?.text === "829", "initial count");
+  const countBadge = browser.badges.get(1);
+  for (let i = 0; i < 4; i++) {
+    window.document.dispatchEvent(new window.KeyboardEvent("keyup", { key: "ArrowDown" }));
+    window.history.replaceState({ scroll: i * 40 }, "", window.location.href);
+    browser.load(1, true);
+    assert.equal(browser.badges.get(1), countBadge, "same-document loading must not touch the badge");
+  }
+  await new Promise(resolve => setTimeout(resolve, 200));
+  assert.equal(browser.badges.get(1), countBadge, "no delayed rewrite after releasing ArrowDown");
+
+  const firstWord = window.document.createRange();
+  firstWord.setStart(window.document.querySelector("p").firstChild, 0);
+  firstWord.setEnd(firstWord.startContainer, 4);
+  window.getSelection().addRange(firstWord);
+  await waitFor(() => browser.badges.get(1)?.text === "0%", "selectionchange publishes progress");
+  browser.load(1, true);
+  assert.equal((await browser.send({ type: "GET_TAB_PROGRESS" })).progress.wordsRead, 1);
+  browser.load(1, false);
+  assert.equal((await browser.send({ type: "GET_TAB_PROGRESS" })).progress, null);
+});
+
+test("returning to a cached article republishes its count", async t => {
+  const browser = createBrowser();
+  const window = loadArticle(t, browser, `<article><p>${"word ".repeat(829)}</p></article>`);
+  await waitFor(() => browser.badges.get(1)?.text === "829", "initial count");
+  browser.load(1, false);
+  window.dispatchEvent(new window.PageTransitionEvent("pageshow", { persisted: true }));
+  await waitFor(() => browser.badges.get(1)?.text === "829", "restored count");
 });
 
 test("opening an article sets its badge without a popup, selecting shows progress, clearing restores count", async t => {

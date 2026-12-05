@@ -144,10 +144,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message.type === "GET_TAB_PROGRESS") {
       const requestedTabId =
         typeof message.tabId === "number" ? message.tabId : senderTabId;
+      const progress = progressByTabId.get(requestedTabId);
+      // Chrome resets the action on a new document. Match its current badge
+      // before returning details cached for a previous selection in this tab.
+      const text = progress && await chrome.action.getBadgeText({ tabId: requestedTabId });
       sendResponse({
         ok: true,
-        progress:
-          typeof requestedTabId === "number" ? progressByTabId.get(requestedTabId) || null : null
+        progress: progress && text === `${progress.percent}%` ? progress : null
       });
     }
   })().catch(() => {
@@ -157,14 +160,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return true;
 });
 
-chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
-  if (changeInfo.status === "loading") {
-    void clearProgressForTab(tabId);
-  }
-});
-
-// Chrome retains each tab's badge, including while the service worker sleeps.
-// Do not overwrite a count badge when a tab becomes active again.
+// Let Chrome clear the tab's action when a new document commits. A tab also
+// reports "loading" when the current page merely saves its scroll position
+// with history.replaceState(), which must preserve the badge.
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   progressByTabId.delete(tabId);

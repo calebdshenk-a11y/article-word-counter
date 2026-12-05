@@ -76,6 +76,8 @@ Run `npm ci` and `npm test` to check article extraction and reading progress. Th
 
 ## What's new
 
+- **1.0.6:** Fixed a flashing toolbar badge on pages such as 7Sage that save your place as you scroll. The count stays visible during down-arrow scrolling, and selecting a word still shows reading progress.
+
 - **1.0.5:** Article word counts now appear automatically in the toolbar badge, including on pages that load article text after opening. Counts use compact labels such as `3.4k` and `11k`. Selected-word progress now includes the `%` sign; clearing the selection restores the count.
 
 - **1.0.4:** Fixed low word counts on Online Library of Liberty essays, including editor-formatted paragraphs, quotations, and bullet points. Reading progress now follows the full essay.

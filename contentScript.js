@@ -2,7 +2,7 @@
 
 (() => {
 
-var CONTENT_SCRIPT_VERSION = 25;
+var CONTENT_SCRIPT_VERSION = 26;
 var REQUIRED_SELECTION_WORDS = 1;
 var NEWYORKER_END_MARKER_PATTERN = /^[♦◆❖◊]\s*$/;
 var NEWYORKER_END_MARKER_ANYWHERE_PATTERN = /[♦◆❖◊]/;
@@ -2387,13 +2387,15 @@ function getSelectionProgress(forceRefresh) {
   };
 }
 
-function sendRuntimeMessage(message) {
+async function sendRuntimeMessage(message) {
   try {
-    return chrome.runtime.sendMessage(message);
+    return await chrome.runtime.sendMessage(message);
   } catch (_error) {
-    return Promise.resolve(null);
+    return null;
   }
 }
+
+var lastCountRequest = null;
 
 async function clearTabProgress(forceRefresh) {
   let totalWords = null;
@@ -2402,10 +2404,19 @@ async function clearTabProgress(forceRefresh) {
   } catch (_error) {
     // An unavailable count should clear the badge rather than leave stale progress.
   }
-  await sendRuntimeMessage({ type: "CLEAR_TAB_PROGRESS", totalWords });
+  if (lastCountRequest && lastCountRequest.totalWords === totalWords) {
+    return;
+  }
+  const request = { type: "CLEAR_TAB_PROGRESS", totalWords };
+  lastCountRequest = request;
+  const response = await sendRuntimeMessage(request);
+  if (!response?.ok && lastCountRequest === request) {
+    lastCountRequest = null;
+  }
 }
 
 async function setTabProgress(progress) {
+  lastCountRequest = null;
   await sendRuntimeMessage({
     type: "SET_TAB_PROGRESS",
     progress: {
@@ -2503,8 +2514,12 @@ function onDocumentMouseUp(event) {
   scheduleSelectionProgressUpdate(false, 120);
 }
 
-function onDocumentKeyUp() {
-  scheduleSelectionProgressUpdate(false, 120);
+function onPageShow(event) {
+  if (event.persisted) {
+    // The document came back from the back/forward cache with a fresh tab action.
+    lastCountRequest = null;
+    scheduleSelectionProgressUpdate(true);
+  }
 }
 
 var onMessage = (message, _sender, sendResponse) => {
@@ -2561,8 +2576,8 @@ if (typeof previousCleanup === "function") {
 chrome.runtime.onMessage.addListener(onMessage);
 document.addEventListener("dblclick", onDocumentDoubleClick, true);
 document.addEventListener("mouseup", onDocumentMouseUp, true);
-document.addEventListener("keyup", onDocumentKeyUp, true);
 document.addEventListener("selectionchange", onSelectionChange);
+window.addEventListener("pageshow", onPageShow);
 scheduleSelectionProgressUpdate(false);
 var articleObserver = new MutationObserver(scheduleArticleBadgeRefresh);
 articleObserver.observe(document.documentElement, {
@@ -2575,8 +2590,8 @@ globalThis[CLEANUP_KEY] = function cleanupArticleWordCounter() {
   chrome.runtime.onMessage.removeListener(onMessage);
   document.removeEventListener("dblclick", onDocumentDoubleClick, true);
   document.removeEventListener("mouseup", onDocumentMouseUp, true);
-  document.removeEventListener("keyup", onDocumentKeyUp, true);
   document.removeEventListener("selectionchange", onSelectionChange);
+  window.removeEventListener("pageshow", onPageShow);
   clearSelectionProgressTimer();
   articleObserver.disconnect();
   window.clearTimeout(articleRefreshTimer);
